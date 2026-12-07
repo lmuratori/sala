@@ -44,8 +44,8 @@ jobs:
                   applicationId 'ar.drmuratorisalud.llamador'
                   minSdk 21
                   targetSdk 33
-                  versionCode 3
-                  versionName '1.2'
+                  versionCode 4
+                  versionName '1.3'
               }
               compileOptions {
                   encoding 'UTF-8'
@@ -174,6 +174,12 @@ jobs:
           import android.graphics.drawable.GradientDrawable;
           import android.media.AudioManager;
           import android.media.AudioTrack;
+          import android.media.MediaPlayer;
+          import android.net.Uri;
+          import android.speech.tts.UtteranceProgressListener;
+          import java.net.URLEncoder;
+          import java.util.HashMap;
+          import java.util.Map;
           import android.media.AudioFormat;
           import android.os.Bundle;
           import android.os.Handler;
@@ -200,6 +206,9 @@ jobs:
               private boolean ttsListo = false, ttsOk = false;
               private String texto = "";
               private String vozEstado = "voz: iniciando";
+              private boolean empezoVoz = false, enOnline = false;
+              private MediaPlayer mp;
+              private int vecesOnline = 0;
               private AudioTrack at;
               private TextView tNombre, tCons, tProx, tHist, tDiag, tEt;
               private int pw, ph, u; // ancho, alto y unidad (1% del alto) en pixeles reales
@@ -309,6 +318,7 @@ jobs:
                   h.removeCallbacks(cerrar);
                   int seg = i.getIntExtra("seg", SEG);
                   h.postDelayed(cerrar, seg * 1000L);
+                  enOnline = false; vecesOnline = 0;
                   timbre();
                   h.postDelayed(new Runnable() { public void run() { hablar(); } }, 1300);
               }
@@ -356,10 +366,51 @@ jobs:
 
               private void hablar() {
                   if (!ttsListo) { h.postDelayed(new Runnable() { public void run() { hablar(); } }, 400); return; }
-                  if (!ttsOk || texto.length() == 0) { vozEstado = vozEstado + " (no habla)"; pintarDiag(); return; }
-                  int r1 = tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "a1");
-                  tts.speak(texto, TextToSpeech.QUEUE_ADD, null, "a2");
-                  if (r1 != TextToSpeech.SUCCESS) { vozEstado = vozEstado + " (error al hablar)"; pintarDiag(); }
+                  empezoVoz = false;
+                  if (!ttsOk || texto.length() == 0) { hablarOnline("no hay voz en espanol en la TV"); return; }
+                  try {
+                      tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                          @Override public void onStart(String id) { empezoVoz = true; }
+                          @Override public void onDone(String id) { }
+                          @Override public void onError(String id) { h.post(new Runnable() { public void run() { hablarOnline("el motor de voz fallo"); } }); }
+                      });
+                      int r1 = tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "a1");
+                      tts.speak(texto, TextToSpeech.QUEUE_ADD, null, "a2");
+                      if (r1 != TextToSpeech.SUCCESS) { hablarOnline("el motor de voz no responde"); return; }
+                  } catch (Exception e) { hablarOnline("el motor de voz fallo"); return; }
+                  // si en 3 segundos no empezo a hablar, se usa la voz por internet
+                  h.postDelayed(new Runnable() { public void run() { if (!empezoVoz && !enOnline) hablarOnline("el motor de voz no hablo"); } }, 3000);
+              }
+
+              /** Respaldo: voz por internet (Google Traduccion) cuando la TV no tiene voz en espanol. */
+              private void hablarOnline(String motivo) {
+                  if (enOnline || texto.length() == 0) return;
+                  enOnline = true;
+                  vozEstado = vozEstado + " -> voz por internet (" + motivo + ")";
+                  pintarDiag();
+                  try { if (tts != null) tts.stop(); } catch (Exception e) { }
+                  reproducirOnline();
+              }
+
+              private void reproducirOnline() {
+                  try {
+                      if (mp != null) { try { mp.release(); } catch (Exception e) { } mp = null; }
+                      String url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=es&q=" + URLEncoder.encode(texto, "UTF-8");
+                      Map<String, String> hd = new HashMap<String, String>();
+                      hd.put("User-Agent", "Mozilla/5.0 (Linux; Android 9) AppleWebKit/537.36 Chrome/100 Safari/537.36");
+                      hd.put("Referer", "https://translate.google.com/");
+                      mp = new MediaPlayer();
+                      mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
+                      mp.setDataSource(this, Uri.parse(url), hd);
+                      mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() { public void onPrepared(MediaPlayer m) { m.start(); } });
+                      mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() { public void onCompletion(MediaPlayer m) {
+                          vecesOnline++;
+                          if (vecesOnline < 2) reproducirOnline();
+                      } });
+                      mp.setOnErrorListener(new MediaPlayer.OnErrorListener() { public boolean onError(MediaPlayer m, int w, int e) {
+                          vozEstado = vozEstado + " [la voz por internet fallo]"; pintarDiag(); return true; } });
+                      mp.prepareAsync();
+                  } catch (Exception e) { vozEstado = vozEstado + " [error voz internet]"; pintarDiag(); }
               }
 
               @Override
@@ -367,6 +418,7 @@ jobs:
                   h.removeCallbacksAndMessages(null);
                   try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception e) { }
                   try { if (at != null) { at.stop(); at.release(); } } catch (Exception e) { }
+                  try { if (mp != null) { mp.release(); } } catch (Exception e) { }
                   super.onDestroy();
               }
           }
@@ -565,7 +617,7 @@ jobs:
                   sv.addView(ll);
 
                   TextView t = new TextView(this);
-                  t.setText("Llamador de sala  v1.2");
+                  t.setText("Llamador de sala  v1.3");
                   t.setTextSize(TypedValue.COMPLEX_UNIT_PX, u * 4);
                   ll.addView(t);
                   TextView i = new TextView(this);
