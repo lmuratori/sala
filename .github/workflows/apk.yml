@@ -44,8 +44,8 @@ jobs:
                   applicationId 'ar.drmuratorisalud.llamador'
                   minSdk 21
                   targetSdk 33
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '1.1'
               }
               compileOptions {
                   encoding 'UTF-8'
@@ -63,6 +63,7 @@ jobs:
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
               <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -133,6 +134,8 @@ jobs:
 
               static SharedPreferences sp(Context c) { return c.getSharedPreferences("cfg", Context.MODE_PRIVATE); }
               static String lugar(Context c) { return sp(c).getString("lugar", "norte"); }
+              static boolean detenido(Context c) { return sp(c).getBoolean("detenido", false); }
+              static void detenido(Context c, boolean v) { sp(c).edit().putBoolean("detenido", v).apply(); }
               static String clave(Context c) { return sp(c).getString("clave", ""); }
 
               /** Acepta el enlace completo (...?lugar=norte&clave=XXXX) o solo la clave. */
@@ -165,6 +168,8 @@ jobs:
           import android.app.Activity;
           import android.content.Intent;
           import android.graphics.Color;
+          import android.graphics.Paint;
+          import android.util.DisplayMetrics;
           import android.graphics.Typeface;
           import android.graphics.drawable.GradientDrawable;
           import android.media.AudioManager;
@@ -195,7 +200,8 @@ jobs:
               private boolean ttsListo = false, ttsOk = false;
               private String texto = "";
               private AudioTrack at;
-              private TextView tNombre, tCons, tProx, tHist;
+              private TextView tNombre, tCons, tProx, tHist, tDiag, tEt;
+              private int pw, ph, u; // ancho, alto y unidad (1% del alto) en pixeles reales
               private final Runnable cerrar = new Runnable() { public void run() { finish(); } };
 
               @Override
@@ -204,32 +210,32 @@ jobs:
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                           | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
                   getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                  DisplayMetrics dm = new DisplayMetrics();
+                  getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                  pw = dm.widthPixels; ph = dm.heightPixels; u = Math.max(1, ph / 100);
                   LinearLayout raiz = new LinearLayout(this);
                   raiz.setOrientation(LinearLayout.VERTICAL);
                   raiz.setGravity(Gravity.CENTER);
                   raiz.setBackgroundColor(Color.parseColor("#0B2740"));
-                  raiz.setPadding(dp(40), dp(24), dp(40), dp(24));
+                  int mx = pw / 12, my = ph / 14; // margenes de seguridad (algunas TV recortan los bordes)
+                  raiz.setPadding(mx, my, mx, my);
 
-                  TextView et = txt("PACIENTE", 30, Color.parseColor("#C8963E"), true);
-                  tNombre = txt("", 96, Color.WHITE, true);
-                  tCons = txt("", 52, Color.parseColor("#123A5E"), true);
-                  GradientDrawable g = new GradientDrawable(); g.setColor(Color.WHITE); g.setCornerRadius(dp(24));
-                  tCons.setBackground(g); tCons.setPadding(dp(40), dp(10), dp(40), dp(10));
-                  tProx = txt("", 30, Color.WHITE, false);
-                  tHist = txt("", 22, Color.parseColor("#D0D8E0"), false);
+                  tEt = txtPx("PACIENTE", u * 3, Color.parseColor("#C8963E"), true);
+                  tNombre = txtPx("", u * 11, Color.WHITE, true);
+                  tCons = txtPx("", u * 6, Color.parseColor("#123A5E"), true);
+                  GradientDrawable g = new GradientDrawable(); g.setColor(Color.WHITE); g.setCornerRadius(u * 3);
+                  tCons.setBackground(g); tCons.setPadding(u * 5, u * 1, u * 5, u * 1);
+                  tProx = txtPx("", u * 3, Color.WHITE, false);
+                  tHist = txtPx("", (int) (u * 2.6f), Color.parseColor("#D0D8E0"), false);
                   tHist.setGravity(Gravity.START);
+                  tDiag = txtPx("", (int) (u * 1.8f), Color.parseColor("#7F93A8"), false);
 
-                  raiz.addView(et);
-                  raiz.addView(tNombre);
-                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                  lp.topMargin = dp(10);
-                  raiz.addView(tCons, lp);
-                  LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                  lp2.topMargin = dp(24);
-                  raiz.addView(tProx, lp2);
-                  LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                  lp3.topMargin = dp(30);
-                  raiz.addView(tHist, lp3);
+                  raiz.addView(tEt);
+                  raiz.addView(tNombre, lpm(u * 1));
+                  raiz.addView(tCons, lpm(u * 1));
+                  raiz.addView(tProx, lpm(u * 2));
+                  raiz.addView(tHist, lpm(u * 3));
+                  raiz.addView(tDiag, lpm(u * 2));
                   setContentView(raiz);
 
                   tts = new TextToSpeech(this, this);
@@ -243,22 +249,41 @@ jobs:
                   cargar(i);
               }
 
-              private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+              private LinearLayout.LayoutParams lpm(int top) {
+                  LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  l.topMargin = top;
+                  return l;
+              }
 
-              private TextView txt(String s, int sp, int color, boolean bold) {
+              private TextView txtPx(String s, int px, int color, boolean bold) {
                   TextView t = new TextView(this);
-                  t.setText(s); t.setTextColor(color); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+                  t.setText(s); t.setTextColor(color); t.setTextSize(TypedValue.COMPLEX_UNIT_PX, px);
                   t.setGravity(Gravity.CENTER);
+                  t.setIncludeFontPadding(false);
                   if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
                   return t;
+              }
+
+              /** Achica la letra hasta que el texto entre en una sola linea del ancho disponible. */
+              private void ajustar(TextView t, String texto, int maxPx, int inicioPx) {
+                  t.setText(texto);
+                  Paint p = new Paint(); p.setTypeface(t.getTypeface());
+                  float sz = inicioPx;
+                  while (sz > u * 2 && true) {
+                      p.setTextSize(sz);
+                      if (p.measureText(texto) <= maxPx) break;
+                      sz -= u * 0.5f;
+                  }
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_PX, sz);
               }
 
               private static String limpio(String s) { return s == null ? "" : s.replaceAll("\\b([A-ZÁÉÍÓÚÑ])\\.", "$1"); }
 
               private void cargar(Intent i) {
                   String nombre = i.getStringExtra("nombre"), cons = i.getStringExtra("consultorio"), prox = i.getStringExtra("proximo");
-                  tNombre.setText(nombre == null ? "" : nombre);
-                  tCons.setText(cons == null ? "" : cons);
+                  int disp = pw - (pw / 12) * 2;
+                  ajustar(tNombre, nombre == null ? "" : nombre, disp, u * 11);
+                  ajustar(tCons, cons == null ? "" : cons, disp - u * 10, u * 6);
                   tProx.setText(prox == null || prox.length() == 0 ? "" : "Próximo: " + prox + " — por favor, prepárese");
                   StringBuilder sb = new StringBuilder();
                   try {
@@ -278,9 +303,11 @@ jobs:
                       }
                   } catch (Exception e) { }
                   tHist.setText(sb.toString().trim());
+                  tDiag.setText("pantalla " + pw + "x" + ph);
                   texto = limpio(nombre) + ". Pase a " + (cons == null ? "" : cons) + "." + (prox == null || prox.length() == 0 ? "" : " Se prepara " + limpio(prox) + ".");
                   h.removeCallbacks(cerrar);
-                  h.postDelayed(cerrar, SEG * 1000L);
+                  int seg = i.getIntExtra("seg", SEG);
+                  h.postDelayed(cerrar, seg * 1000L);
                   timbre();
                   h.postDelayed(new Runnable() { public void run() { hablar(); } }, 1300);
               }
@@ -338,6 +365,8 @@ jobs:
           import android.app.Notification;
           import android.app.NotificationChannel;
           import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.AlarmManager;
           import android.app.Service;
           import android.content.Context;
           import android.content.Intent;
@@ -364,6 +393,7 @@ jobs:
               private volatile boolean activo = false;
               private String ultimo = "";
               private boolean primera = true;
+              private PowerManager.WakeLock cpu;
 
               @Override public IBinder onBind(Intent i) { return null; }
 
@@ -380,6 +410,14 @@ jobs:
                               .setContentText("Esperando llamados").setSmallIcon(android.R.drawable.ic_dialog_info).build();
                   }
                   startForeground(1, n);
+                  try {
+                      if (cpu == null) {
+                          PowerManager pm0 = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                          cpu = pm0.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "llamador:cpu");
+                          cpu.setReferenceCounted(false);
+                      }
+                      if (!cpu.isHeld()) cpu.acquire();
+                  } catch (Exception x) { }
                   if (hilo == null || !hilo.isAlive()) {
                       activo = true; corriendo = true;
                       hilo = new Thread(new Runnable() { public void run() { bucle(); } });
@@ -389,9 +427,28 @@ jobs:
               }
 
               @Override
+              public void onTaskRemoved(Intent rootIntent) {
+                  reiniciar();
+                  super.onTaskRemoved(rootIntent);
+              }
+
+              @Override
               public void onDestroy() {
+                  boolean pedido = activo;
                   activo = false; corriendo = false;
+                  try { if (cpu != null && cpu.isHeld()) cpu.release(); } catch (Exception x) { }
+                  if (pedido && !Cfg.detenido(this)) reiniciar();
                   super.onDestroy();
+              }
+
+              /** Si Android cierra el servicio, vuelve a pedirlo en unos segundos. */
+              private void reiniciar() {
+                  try {
+                      Intent s = new Intent(this, LlamadorService.class);
+                      int fl = Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0;
+                      PendingIntent pi = Build.VERSION.SDK_INT >= 26 ? PendingIntent.getForegroundService(this, 7, s, fl) : PendingIntent.getService(this, 7, s, fl);
+                      ((AlarmManager) getSystemService(Context.ALARM_SERVICE)).set(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 5000, pi);
+                  } catch (Exception x) { }
               }
 
               private void bucle() {
@@ -459,6 +516,9 @@ jobs:
           import android.content.Intent;
           import android.net.Uri;
           import android.os.Build;
+          import android.os.PowerManager;
+          import android.util.DisplayMetrics;
+          import android.util.TypedValue;
           import android.os.Bundle;
           import android.os.Handler;
           import android.os.Looper;
@@ -484,34 +544,39 @@ jobs:
                   ScrollView sv = new ScrollView(this);
                   LinearLayout ll = new LinearLayout(this);
                   ll.setOrientation(LinearLayout.VERTICAL);
-                  int p = (int) (24 * getResources().getDisplayMetrics().density);
-                  ll.setPadding(p, p, p, p);
+                  DisplayMetrics dm = new DisplayMetrics();
+                  getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                  int u = Math.max(1, dm.heightPixels / 100);
+                  int p = u * 4;
+                  ll.setPadding(dm.widthPixels / 12, p, dm.widthPixels / 12, p);
                   sv.addView(ll);
 
                   TextView t = new TextView(this);
-                  t.setText("Llamador de sala");
-                  t.setTextSize(30);
+                  t.setText("Llamador de sala  v1.1");
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_PX, u * 4);
                   ll.addView(t);
                   TextView i = new TextView(this);
                   i.setText("1) Pegá el enlace de la pantalla (o solo la clave) y tocá Guardar y arrancar.\n"
                           + "2) Dá el permiso \"aparecer sobre otras apps\" (necesario para interrumpir lo que se esté viendo).\n"
                           + "3) Probá el llamado. Después la app queda corriendo sola, también al prender la TV.");
-                  i.setTextSize(18);
+                  i.setTextSize(TypedValue.COMPLEX_UNIT_PX, (int) (u * 2.4f));
                   ll.addView(i);
 
                   campo = new EditText(this);
                   campo.setHint("Enlace o clave");
+                  campo.setTextSize(TypedValue.COMPLEX_UNIT_PX, (int) (u * 3f));
                   campo.setSingleLine(true);
                   campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
                   ll.addView(campo);
 
                   ll.addView(boton("Guardar y arrancar", new View.OnClickListener() { public void onClick(View v) { guardar(); } }));
                   ll.addView(boton("Permiso: aparecer sobre otras apps", new View.OnClickListener() { public void onClick(View v) { permiso(); } }));
+                  ll.addView(boton("Evitar que Android duerma la app", new View.OnClickListener() { public void onClick(View v) { bateria(); } }));
                   ll.addView(boton("Probar llamado", new View.OnClickListener() { public void onClick(View v) { probar(); } }));
-                  ll.addView(boton("Detener", new View.OnClickListener() { public void onClick(View v) { stopService(new Intent(MainActivity.this, LlamadorService.class)); pintar(); } }));
+                  ll.addView(boton("Detener", new View.OnClickListener() { public void onClick(View v) { Cfg.detenido(MainActivity.this, true); stopService(new Intent(MainActivity.this, LlamadorService.class)); pintar(); } }));
 
                   estado = new TextView(this);
-                  estado.setTextSize(18);
+                  estado.setTextSize(TypedValue.COMPLEX_UNIT_PX, (int) (u * 2.6f));
                   ll.addView(estado);
                   setContentView(sv);
 
@@ -529,6 +594,7 @@ jobs:
               }
 
               private void arrancar() {
+                  Cfg.detenido(this, false);
                   Intent s = new Intent(this, LlamadorService.class);
                   try { if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s); } catch (Exception e) { toast("No pude iniciar el servicio"); }
               }
@@ -553,12 +619,26 @@ jobs:
                   }
               }
 
+              private void bateria() {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 23) {
+                          PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                          if (pm.isIgnoringBatteryOptimizations(getPackageName())) { toast("Ya está exenta del ahorro de batería"); return; }
+                          startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+                      } else { toast("No hace falta en este Android"); }
+                  } catch (Exception e) {
+                      try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                      catch (Exception e2) { toast("Este aparato no tiene esa opción"); }
+                  }
+              }
+
               private void probar() {
                   Intent i = new Intent(this, LlamadoActivity.class);
                   i.putExtra("nombre", "Prueba C.");
                   i.putExtra("consultorio", "Consultorio 1");
                   i.putExtra("proximo", "Luis M.");
                   i.putExtra("hist", "[]");
+                  i.putExtra("seg", 25);
                   startActivity(i);
               }
 
