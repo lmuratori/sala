@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sala de espera</title>
+<style>
+  :root{--azul:#123a5e;--oro:#c8963e}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font-family:"Segoe UI",Roboto,Arial,sans-serif;background:#0b2740;color:#fff;overflow:hidden;cursor:none}
+  #pantalla{position:fixed;inset:0;display:flex;flex-direction:column;background:linear-gradient(160deg,var(--azul) 0%,#0b2740 100%)}
+  .cab{display:flex;justify-content:space-between;align-items:center;padding:3vh 4vw 0}
+  .marca{font-size:2.6vw;font-weight:600}
+  .marca small{display:block;font-size:1.4vw;font-weight:400;opacity:.75}
+  .reloj{font-size:4.2vw;font-weight:300;font-variant-numeric:tabular-nums}
+  .centro{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:0 4vw}
+  .espera{font-size:3vw;opacity:.85;line-height:1.4}
+  .espera b{display:block;font-size:4.2vw;font-weight:600;margin-bottom:1vh}
+  .llamado{display:none}
+  .llamado .et{font-size:2.6vw;letter-spacing:.3em;text-transform:uppercase;color:var(--oro);font-weight:700}
+  .llamado .nom{font-size:9vw;font-weight:700;line-height:1.05;margin:2vh 0}
+  .llamado .cons{font-size:4vw;background:#fff;color:var(--azul);display:inline-block;padding:1vh 3vw;border-radius:2vw;font-weight:700}
+  .prox{margin-top:3vh;font-size:3vw;opacity:.9}.prox b{color:var(--oro)}
+  .espera .prox{font-size:2.6vw}
+  #pantalla.llamando .espera{display:none}
+  #pantalla.llamando .llamado{display:block;animation:entra .6s ease-out}
+  #pantalla.llamando .nom{animation:titila 1.2s ease-in-out 3}
+  @keyframes entra{from{transform:scale(.85);opacity:0}to{transform:scale(1);opacity:1}}
+  @keyframes titila{50%{color:var(--oro)}}
+  .pie{display:flex;justify-content:space-between;align-items:flex-end;gap:2vw;padding:0 4vw 3vh}
+  .hist{font-size:1.9vw;opacity:.9}
+  .hist b{display:block;color:var(--oro);font-weight:600;margin-bottom:.6vh}
+  .hist div{margin:.3vh 0}.hist i{font-style:normal;opacity:.7;margin-left:.8vw}
+  .red{font-size:1.1vw;opacity:.5;white-space:nowrap}
+  #activar{position:fixed;inset:0;background:rgba(5,20,35,.94);display:flex;align-items:center;justify-content:center;flex-direction:column;text-align:center;z-index:5;cursor:pointer}
+  #activar b{font-size:3.4vw}#activar span{font-size:1.8vw;opacity:.8;margin-top:2vh}
+  #activar button{margin-top:4vh;font-size:2.2vw;padding:2vh 4vw;border-radius:1.5vw;border:0;background:var(--oro);color:#1b1b1b;font-weight:700}
+  .oculto{display:none!important}
+</style>
+</head>
+<body>
+<section id="pantalla" aria-live="assertive">
+  <div class="cab">
+    <div class="marca"><span id="pLugar">Sala de espera</span><small id="pSub">Dr. Luis Alberto Muratori · Traumatología y Columna</small></div>
+    <div class="reloj" id="pReloj">--:--</div>
+  </div>
+  <div class="centro">
+    <div class="espera"><b>Bienvenido/a</b>Por favor, aguarde a ser llamado/a.<br>Su turno se anunciará en esta pantalla.<div class="prox" id="pProxEspera"></div></div>
+    <div class="llamado">
+      <div class="et">Paciente</div>
+      <div class="nom" id="pNombre"></div>
+      <div class="cons" id="pCons"></div>
+      <div class="prox" id="pProxLlamado"></div>
+    </div>
+  </div>
+  <div class="pie"><div class="hist" id="pHist"></div><div class="red" id="pRed"></div></div>
+  <div id="activar"><b>Pantalla de llamado</b><span>Tocá o presioná OK en el control remoto para activar el sonido.</span><button id="btnActivar">Activar</button></div>
+</section>
+<script>
+/* Pantalla de la sala (TV) — S.I.M-M. Solo muestra "Nombre I." + consultorio y la hora de cada llamado; nunca DNI, obra social ni motivo.
+   Dirección para el TV (Start URL de Fully):  .../?lugar=norte&clave=LA_CLAVE
+   Lugares: norte, rehab, sicoli, espanol, palmares, sandona, altomaipu, santamaria.
+   Opcionales: &sub=texto  &voz=no (solo timbre)  &silencio=1 (activa sin tocar OK). El servidor responde recién cuando se abre la compuerta del llamador. */
+var API = "https://script.google.com/macros/s/AKfycbwYdoFuU8mQL4YKqufSBQ9AD_yqWEEesLtGzYQjNw2JG1BZIQF7ug80mHB5sLMXhaUpvQ/exec";
+var TZ = "America/Argentina/Mendoza", SEG_VISIBLE = 10, SEG_SONDEO = 4;
+var q = new URLSearchParams(location.search);
+var LUGAR = q.get("lugar") || "norte", CLAVE = q.get("clave") || "", VOZ = q.get("voz") !== "no";
+try { if (q.get("clave")) localStorage.setItem("sala_clave", CLAVE); else CLAVE = localStorage.getItem("sala_clave") || ""; if (q.get("lugar")) localStorage.setItem("sala_lugar", LUGAR); else if (localStorage.getItem("sala_lugar")) LUGAR = localStorage.getItem("sala_lugar"); } catch (e) {}
+var $ = function (id) { return document.getElementById(id); };
+var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+var hora = function (iso) { try { return new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", timeZone: TZ }); } catch (e) { return ""; } };
+var FULLY = (function () { try { return window.fully || null; } catch (e) { return null; } })();
+if (q.get("sub")) $("pSub").textContent = q.get("sub");
+
+var ultimoId = null, sonido = false, audioCtx = null, urlTimbre = null, timerOculta = null, proximo = "", fallos = 0;
+
+function reloj() { $("pReloj").textContent = new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit", timeZone: TZ }); }
+setInterval(reloj, 1000); reloj();
+
+function activar() {
+  try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) {}
+  sonido = true; $("activar").classList.add("oculto");
+  try { var el = document.documentElement; var r = (el.requestFullscreen || el.webkitRequestFullscreen || function () {}).call(el); if (r && r.catch) r.catch(function () {}); } catch (e) {}
+  try { speechSynthesis.getVoices(); } catch (e) {}
+}
+$("activar").addEventListener("click", activar);
+document.addEventListener("keydown", function (e) { if (!sonido && (e.key === "Enter" || e.key === " " || e.keyCode === 23)) activar(); });
+if (FULLY || q.get("silencio") === "1") activar();
+try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); var rr = audioCtx.resume(); var chq = function () { if (audioCtx && audioCtx.state === "running") { sonido = true; $("activar").classList.add("oculto"); } }; if (rr && rr.then) rr.then(chq).catch(function () {}); setTimeout(chq, 800); setTimeout(chq, 2500); } catch (e) {}
+(async function () { try { if ("wakeLock" in navigator) { await navigator.wakeLock.request("screen"); document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") navigator.wakeLock.request("screen").catch(function () {}); }); } } catch (e) {} })();
+
+/* timbre: WAV generado al vuelo (dos notas), con respaldo por WebAudio */
+function crearTimbreWav() {
+  var sr = 22050, dur = 1.7, n = Math.floor(sr * dur), buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  var w = function (o, t) { for (var i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVE"); w(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, "data"); v.setUint32(40, n * 2, true);
+  for (var i = 0; i < n; i++) { var t = i / sr, x = 0;
+    if (t < 1.1) x += Math.sin(2 * Math.PI * 659.25 * t) * Math.exp(-3 * t);
+    if (t > 0.45) x += Math.sin(2 * Math.PI * 523.25 * (t - 0.45)) * Math.exp(-3 * (t - 0.45));
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x * 0.6)) * 32767, true); }
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+function timbreWebAudio() {
+  if (!audioCtx) return; var t0 = audioCtx.currentTime;
+  [[659.25, 0], [523.25, 0.45]].forEach(function (p) { var o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.type = "sine"; o.frequency.value = p[0];
+    g.gain.setValueAtTime(0.0001, t0 + p[1]); g.gain.exponentialRampToValueAtTime(0.45, t0 + p[1] + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t0 + p[1] + 1.1);
+    o.connect(g); g.connect(audioCtx.destination); o.start(t0 + p[1]); o.stop(t0 + p[1] + 1.2); });
+}
+function timbre() {
+  try { if (!urlTimbre) urlTimbre = crearTimbreWav(); var a = new Audio(urlTimbre); a.volume = 1; var r = a.play(); if (r && r.catch) r.catch(timbreWebAudio); return; } catch (e) {}
+  timbreWebAudio();
+}
+function anunciar(ev) {
+  timbre(); if (!VOZ) return;
+  var limpio = function (s) { return String(s || "").replace(/\b([A-ZÁÉÍÓÚÑ])\./g, "$1"); };
+  var texto = limpio(ev.nombre) + ". Pase a " + ev.consultorio + "." + (ev.proximo ? " Se prepara " + limpio(ev.proximo) + "." : "");
+  if (FULLY && FULLY.textToSpeech) { setTimeout(function () { try { FULLY.textToSpeech(texto, "es_AR"); } catch (e) { try { FULLY.textToSpeech(texto); } catch (e2) {} } }, 1200); return; }
+  if (!("speechSynthesis" in window)) return;
+  setTimeout(function () { try { speechSynthesis.cancel(); var vs = speechSynthesis.getVoices();
+    var vz = vs.filter(function (x) { return /es[-_]AR/i.test(x.lang); })[0] || vs.filter(function (x) { return /^es/i.test(x.lang); })[0];
+    for (var i = 0; i < 2; i++) { var u = new SpeechSynthesisUtterance(texto); u.lang = vz ? vz.lang : "es-AR"; if (vz) u.voice = vz; u.rate = 0.9; speechSynthesis.speak(u); } } catch (e) {} }, 1300);
+}
+
+function pintarProx(nombre, enLlamado) {
+  var t = nombre ? "<b>Próximo:</b> " + esc(nombre) + " — por favor, prepárese" : "";
+  $("pProxLlamado").innerHTML = enLlamado ? t : "";
+  $("pProxEspera").innerHTML = enLlamado ? "" : (nombre ? "<b>Próximo en ser llamado:</b> " + esc(nombre) : "");
+}
+function pintarHist(h) {
+  $("pHist").innerHTML = h.length ? "<b>Llamados anteriores</b>" + h.map(function (x) { return "<div>" + esc(x.nombre) + " · " + esc(x.consultorio) + "<i>" + esc(hora(x.t)) + "</i></div>"; }).join("") : "";
+}
+function mostrar(ev, sinSonido) {
+  $("pNombre").textContent = ev.nombre; $("pCons").textContent = ev.consultorio; pintarProx(ev.proximo || "", true);
+  if (!sinSonido && FULLY) { try { FULLY.bringToForeground(); } catch (e) {} }
+  var p = $("pantalla"); p.classList.remove("llamando"); void p.offsetWidth; p.classList.add("llamando");
+  if (!sinSonido) anunciar(ev);
+  clearTimeout(timerOculta);
+  timerOculta = setTimeout(function () { p.classList.remove("llamando"); pintarProx(proximo, false); if (!sinSonido && FULLY) { try { FULLY.bringToBackground(); } catch (e) {} } }, SEG_VISIBLE * 1000);
+}
+
+async function sondear(primera) {
+  try {
+    var r = await fetch(API + "?action=lla_tv&lugar=" + encodeURIComponent(LUGAR) + "&clave=" + encodeURIComponent(CLAVE) + "&_=" + Date.now(), { cache: "no-store" });
+    var j = await r.json();
+    if (!j || !j.success) { $("pRed").textContent = j && j.error === "cerrado" ? "○ Llamador sin conectar" : "○ " + ((j && j.error) || "sin respuesta"); return; }
+    fallos = 0; $("pRed").textContent = "● En línea";
+    if (j.lugar) { $("pLugar").textContent = j.lugar; document.title = "Sala de espera · " + j.lugar; }
+    var hist = j.hist || []; proximo = j.proximo || "";
+    if (!$("pantalla").classList.contains("llamando")) pintarProx(proximo, false);
+    pintarHist(hist.slice(1, 5));
+    var ult = hist[0];
+    if (!ult) { ultimoId = 0; return; }
+    if (primera) { ultimoId = ult.id; if (Date.now() - ult.id < SEG_VISIBLE * 1000) mostrar(ult, true); return; }
+    if (ult.id !== ultimoId) { ultimoId = ult.id; mostrar(ult); }
+  } catch (err) { fallos++; $("pRed").textContent = fallos > 2 ? "○ Sin conexión — reintentando" : "Conectando…"; }
+}
+$("pRed").textContent = "Conectando…";
+sondear(true); setInterval(function () { sondear(false); }, SEG_SONDEO * 1000);
+window.addEventListener("unhandledrejection", function (e) { e.preventDefault(); });
+window.__sala = { mostrar: mostrar, sondear: sondear };
+</script>
+</body>
+</html>
