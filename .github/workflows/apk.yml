@@ -44,8 +44,8 @@ jobs:
                   applicationId 'ar.drmuratorisalud.llamador'
                   minSdk 21
                   targetSdk 33
-                  versionCode 2
-                  versionName '1.1'
+                  versionCode 3
+                  versionName '1.2'
               }
               compileOptions {
                   encoding 'UTF-8'
@@ -199,6 +199,7 @@ jobs:
               private TextToSpeech tts;
               private boolean ttsListo = false, ttsOk = false;
               private String texto = "";
+              private String vozEstado = "voz: iniciando";
               private AudioTrack at;
               private TextView tNombre, tCons, tProx, tHist, tDiag, tEt;
               private int pw, ph, u; // ancho, alto y unidad (1% del alto) en pixeles reales
@@ -303,7 +304,7 @@ jobs:
                       }
                   } catch (Exception e) { }
                   tHist.setText(sb.toString().trim());
-                  tDiag.setText("pantalla " + pw + "x" + ph);
+                  pintarDiag();
                   texto = limpio(nombre) + ". Pase a " + (cons == null ? "" : cons) + "." + (prox == null || prox.length() == 0 ? "" : " Se prepara " + limpio(prox) + ".");
                   h.removeCallbacks(cerrar);
                   int seg = i.getIntExtra("seg", SEG);
@@ -333,20 +334,32 @@ jobs:
               @Override
               public void onInit(int status) {
                   ttsListo = true;
-                  if (status != TextToSpeech.SUCCESS) return;
-                  Locale[] ls = { new Locale("es", "AR"), new Locale("es", "US"), new Locale("es", "ES"), new Locale("es") };
+                  if (status != TextToSpeech.SUCCESS) { vozEstado = "voz: el motor de voz no arranca"; pintarDiag(); return; }
+                  String motor = "";
+                  try { motor = tts.getDefaultEngine(); } catch (Exception e) { }
+                  Locale[] ls = { new Locale("es", "AR"), new Locale("es", "MX"), new Locale("es", "US"), new Locale("es", "ES"), new Locale("es") };
                   for (Locale l : ls) {
                       int r = tts.setLanguage(l);
-                      if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) { ttsOk = true; break; }
+                      if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) { ttsOk = true; vozEstado = "voz: " + l; break; }
+                  }
+                  if (!ttsOk) {
+                      // no hay voz en espanol: se intenta igual con el idioma de la TV para que al menos se escuche algo
+                      int r = tts.setLanguage(Locale.getDefault());
+                      if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) { ttsOk = true; vozEstado = "voz: SIN espanol, usa " + Locale.getDefault(); }
+                      else vozEstado = "voz: SIN voces instaladas (" + motor + ")";
                   }
                   tts.setSpeechRate(0.9f);
+                  pintarDiag();
               }
+
+              private void pintarDiag() { tDiag.setText("pantalla " + pw + "x" + ph + "  |  " + vozEstado); }
 
               private void hablar() {
                   if (!ttsListo) { h.postDelayed(new Runnable() { public void run() { hablar(); } }, 400); return; }
-                  if (!ttsOk || texto.length() == 0) return;
-                  tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "a1");
+                  if (!ttsOk || texto.length() == 0) { vozEstado = vozEstado + " (no habla)"; pintarDiag(); return; }
+                  int r1 = tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "a1");
                   tts.speak(texto, TextToSpeech.QUEUE_ADD, null, "a2");
+                  if (r1 != TextToSpeech.SUCCESS) { vozEstado = vozEstado + " (error al hablar)"; pintarDiag(); }
               }
 
               @Override
@@ -552,7 +565,7 @@ jobs:
                   sv.addView(ll);
 
                   TextView t = new TextView(this);
-                  t.setText("Llamador de sala  v1.1");
+                  t.setText("Llamador de sala  v1.2");
                   t.setTextSize(TypedValue.COMPLEX_UNIT_PX, u * 4);
                   ll.addView(t);
                   TextView i = new TextView(this);
@@ -572,6 +585,7 @@ jobs:
                   ll.addView(boton("Guardar y arrancar", new View.OnClickListener() { public void onClick(View v) { guardar(); } }));
                   ll.addView(boton("Permiso: aparecer sobre otras apps", new View.OnClickListener() { public void onClick(View v) { permiso(); } }));
                   ll.addView(boton("Evitar que Android duerma la app", new View.OnClickListener() { public void onClick(View v) { bateria(); } }));
+                  ll.addView(boton("Voz: abrir ajustes de texto a voz", new View.OnClickListener() { public void onClick(View v) { ajustesVoz(); } }));
                   ll.addView(boton("Probar llamado", new View.OnClickListener() { public void onClick(View v) { probar(); } }));
                   ll.addView(boton("Detener", new View.OnClickListener() { public void onClick(View v) { Cfg.detenido(MainActivity.this, true); stopService(new Intent(MainActivity.this, LlamadorService.class)); pintar(); } }));
 
@@ -617,6 +631,12 @@ jobs:
                       try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
                       catch (Exception e2) { toast("Este aparato no tiene esa pantalla de permisos"); }
                   }
+              }
+
+              private void ajustesVoz() {
+                  try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); return; } catch (Exception e) { }
+                  try { startActivity(new Intent("android.settings.VOICE_INPUT_SETTINGS")); return; } catch (Exception e) { }
+                  try { startActivity(new Intent(Settings.ACTION_SETTINGS)); toast("Buscá: Idioma / Salida de texto a voz"); } catch (Exception e) { toast("No pude abrir los ajustes"); }
               }
 
               private void bateria() {
