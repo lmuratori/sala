@@ -1,0 +1,616 @@
+name: Construir APK del llamador
+# Arma el instalador (.apk) de la app "Llamador de sala" y lo deja en un enlace fijo:
+#   https://github.com/lmuratori/sala/releases/download/apk/llamador.apk
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/apk.yml'
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+      - name: Crear el proyecto Android
+        run: |
+          set -e
+          P="$RUNNER_TEMP/proy"
+          mkdir -p "$P"
+          mkdir -p "$P/$(dirname app/build.gradle)"
+          cat > "$P/app/build.gradle" <<'EOF_FILE'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'ar.drmuratorisalud.llamador'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'ar.drmuratorisalud.llamador'
+                  minSdk 21
+                  targetSdk 33
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  encoding 'UTF-8'
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          EOF_FILE
+          mkdir -p "$P/$(dirname app/src/main/AndroidManifest.xml)"
+          cat > "$P/app/src/main/AndroidManifest.xml" <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+              <uses-feature android:name="android.software.leanback" android:required="false" />
+
+              <application
+                  android:label="Llamador Sala"
+                  android:icon="@drawable/icono"
+                  android:banner="@drawable/icono"
+                  android:allowBackup="false"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity android:name=".LlamadoActivity"
+                      android:exported="false"
+                      android:launchMode="singleTop"
+                      android:taskAffinity=""
+                      android:excludeFromRecents="true"
+                      android:showWhenLocked="true"
+                      android:turnScreenOn="true" />
+
+                  <service android:name=".LlamadorService" android:exported="false" />
+
+                  <receiver android:name=".BootReceiver" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED" />
+                      </intent-filter>
+                  </receiver>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p "$P/$(dirname app/src/main/java/ar/drmuratorisalud/llamador/BootReceiver.java)"
+          cat > "$P/app/src/main/java/ar/drmuratorisalud/llamador/BootReceiver.java" <<'EOF_FILE'
+          package ar.drmuratorisalud.llamador;
+
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Build;
+
+          public class BootReceiver extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context c, Intent i) {
+                  if (Cfg.clave(c).length() == 0) return;
+                  Intent s = new Intent(c, LlamadorService.class);
+                  try {
+                      if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(s); else c.startService(s);
+                  } catch (Exception e) { }
+              }
+          }
+          EOF_FILE
+          mkdir -p "$P/$(dirname app/src/main/java/ar/drmuratorisalud/llamador/Cfg.java)"
+          cat > "$P/app/src/main/java/ar/drmuratorisalud/llamador/Cfg.java" <<'EOF_FILE'
+          package ar.drmuratorisalud.llamador;
+
+          import android.content.Context;
+          import android.content.SharedPreferences;
+          import android.net.Uri;
+
+          final class Cfg {
+              static final String API = "https://script.google.com/macros/s/AKfycbwYdoFuU8mQL4YKqufSBQ9AD_yqWEEesLtGzYQjNw2JG1BZIQF7ug80mHB5sLMXhaUpvQ/exec";
+
+              static SharedPreferences sp(Context c) { return c.getSharedPreferences("cfg", Context.MODE_PRIVATE); }
+              static String lugar(Context c) { return sp(c).getString("lugar", "norte"); }
+              static String clave(Context c) { return sp(c).getString("clave", ""); }
+
+              /** Acepta el enlace completo (...?lugar=norte&clave=XXXX) o solo la clave. */
+              static boolean guardarDesdeTexto(Context c, String t) {
+                  if (t == null) return false;
+                  t = t.trim();
+                  if (t.length() == 0) return false;
+                  String lugar = lugar(c), clave = "";
+                  if (t.indexOf("clave=") >= 0) {
+                      try {
+                          Uri u = Uri.parse(t);
+                          String l = u.getQueryParameter("lugar");
+                          String k = u.getQueryParameter("clave");
+                          if (l != null && l.trim().length() > 0) lugar = l.trim();
+                          if (k != null) clave = k.trim();
+                      } catch (Exception e) { return false; }
+                  } else if (t.matches("[A-Za-z0-9]{6,40}")) {
+                      clave = t;
+                  }
+                  if (clave.length() == 0) return false;
+                  sp(c).edit().putString("lugar", lugar).putString("clave", clave).apply();
+                  return true;
+              }
+          }
+          EOF_FILE
+          mkdir -p "$P/$(dirname app/src/main/java/ar/drmuratorisalud/llamador/LlamadoActivity.java)"
+          cat > "$P/app/src/main/java/ar/drmuratorisalud/llamador/LlamadoActivity.java" <<'EOF_FILE'
+          package ar.drmuratorisalud.llamador;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Color;
+          import android.graphics.Typeface;
+          import android.graphics.drawable.GradientDrawable;
+          import android.media.AudioManager;
+          import android.media.AudioTrack;
+          import android.media.AudioFormat;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.speech.tts.TextToSpeech;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.text.SimpleDateFormat;
+          import java.util.Locale;
+          import java.util.TimeZone;
+
+          public class LlamadoActivity extends Activity implements TextToSpeech.OnInitListener {
+              static final int SEG = 10; // segundos que dura el aviso en pantalla
+              private final Handler h = new Handler(Looper.getMainLooper());
+              private TextToSpeech tts;
+              private boolean ttsListo = false, ttsOk = false;
+              private String texto = "";
+              private AudioTrack at;
+              private TextView tNombre, tCons, tProx, tHist;
+              private final Runnable cerrar = new Runnable() { public void run() { finish(); } };
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                          | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                  getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                  LinearLayout raiz = new LinearLayout(this);
+                  raiz.setOrientation(LinearLayout.VERTICAL);
+                  raiz.setGravity(Gravity.CENTER);
+                  raiz.setBackgroundColor(Color.parseColor("#0B2740"));
+                  raiz.setPadding(dp(40), dp(24), dp(40), dp(24));
+
+                  TextView et = txt("PACIENTE", 30, Color.parseColor("#C8963E"), true);
+                  tNombre = txt("", 96, Color.WHITE, true);
+                  tCons = txt("", 52, Color.parseColor("#123A5E"), true);
+                  GradientDrawable g = new GradientDrawable(); g.setColor(Color.WHITE); g.setCornerRadius(dp(24));
+                  tCons.setBackground(g); tCons.setPadding(dp(40), dp(10), dp(40), dp(10));
+                  tProx = txt("", 30, Color.WHITE, false);
+                  tHist = txt("", 22, Color.parseColor("#D0D8E0"), false);
+                  tHist.setGravity(Gravity.START);
+
+                  raiz.addView(et);
+                  raiz.addView(tNombre);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp.topMargin = dp(10);
+                  raiz.addView(tCons, lp);
+                  LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp2.topMargin = dp(24);
+                  raiz.addView(tProx, lp2);
+                  LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                  lp3.topMargin = dp(30);
+                  raiz.addView(tHist, lp3);
+                  setContentView(raiz);
+
+                  tts = new TextToSpeech(this, this);
+                  cargar(getIntent());
+              }
+
+              @Override
+              protected void onNewIntent(Intent i) {
+                  super.onNewIntent(i);
+                  setIntent(i);
+                  cargar(i);
+              }
+
+              private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              private TextView txt(String s, int sp, int color, boolean bold) {
+                  TextView t = new TextView(this);
+                  t.setText(s); t.setTextColor(color); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+                  t.setGravity(Gravity.CENTER);
+                  if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+                  return t;
+              }
+
+              private static String limpio(String s) { return s == null ? "" : s.replaceAll("\\b([A-ZÁÉÍÓÚÑ])\\.", "$1"); }
+
+              private void cargar(Intent i) {
+                  String nombre = i.getStringExtra("nombre"), cons = i.getStringExtra("consultorio"), prox = i.getStringExtra("proximo");
+                  tNombre.setText(nombre == null ? "" : nombre);
+                  tCons.setText(cons == null ? "" : cons);
+                  tProx.setText(prox == null || prox.length() == 0 ? "" : "Próximo: " + prox + " — por favor, prepárese");
+                  StringBuilder sb = new StringBuilder();
+                  try {
+                      JSONArray hh = new JSONArray(i.getStringExtra("hist") == null ? "[]" : i.getStringExtra("hist"));
+                      if (hh.length() > 1) {
+                          sb.append("Llamados anteriores\n");
+                          SimpleDateFormat f = new SimpleDateFormat("HH:mm", Locale.US);
+                          f.setTimeZone(TimeZone.getTimeZone("America/Argentina/Mendoza"));
+                          SimpleDateFormat p = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+                          p.setTimeZone(TimeZone.getTimeZone("UTC"));
+                          for (int k = 1; k < hh.length() && k < 5; k++) {
+                              JSONObject o = hh.getJSONObject(k);
+                              String hora = "";
+                              try { hora = f.format(p.parse(o.optString("t").substring(0, 19))); } catch (Exception x) { }
+                              sb.append(o.optString("nombre")).append(" · ").append(o.optString("consultorio")).append("   ").append(hora).append("\n");
+                          }
+                      }
+                  } catch (Exception e) { }
+                  tHist.setText(sb.toString().trim());
+                  texto = limpio(nombre) + ". Pase a " + (cons == null ? "" : cons) + "." + (prox == null || prox.length() == 0 ? "" : " Se prepara " + limpio(prox) + ".");
+                  h.removeCallbacks(cerrar);
+                  h.postDelayed(cerrar, SEG * 1000L);
+                  timbre();
+                  h.postDelayed(new Runnable() { public void run() { hablar(); } }, 1300);
+              }
+
+              @SuppressWarnings("deprecation")
+              private void timbre() {
+                  try {
+                      if (at != null) { try { at.stop(); } catch (Exception e) { } at.release(); at = null; }
+                      int sr = 22050, n = (int) (sr * 1.7);
+                      short[] d = new short[n];
+                      for (int i = 0; i < n; i++) {
+                          double t = i / (double) sr, x = 0;
+                          if (t < 1.1) x += Math.sin(2 * Math.PI * 659.25 * t) * Math.exp(-3 * t);
+                          if (t > 0.45) x += Math.sin(2 * Math.PI * 523.25 * (t - 0.45)) * Math.exp(-3 * (t - 0.45));
+                          d[i] = (short) (Math.max(-1, Math.min(1, x * 0.7)) * 32767);
+                      }
+                      at = new AudioTrack(AudioManager.STREAM_MUSIC, sr, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT, n * 2, AudioTrack.MODE_STATIC);
+                      at.write(d, 0, n);
+                      at.play();
+                  } catch (Exception e) { }
+              }
+
+              @Override
+              public void onInit(int status) {
+                  ttsListo = true;
+                  if (status != TextToSpeech.SUCCESS) return;
+                  Locale[] ls = { new Locale("es", "AR"), new Locale("es", "US"), new Locale("es", "ES"), new Locale("es") };
+                  for (Locale l : ls) {
+                      int r = tts.setLanguage(l);
+                      if (r != TextToSpeech.LANG_MISSING_DATA && r != TextToSpeech.LANG_NOT_SUPPORTED) { ttsOk = true; break; }
+                  }
+                  tts.setSpeechRate(0.9f);
+              }
+
+              private void hablar() {
+                  if (!ttsListo) { h.postDelayed(new Runnable() { public void run() { hablar(); } }, 400); return; }
+                  if (!ttsOk || texto.length() == 0) return;
+                  tts.speak(texto, TextToSpeech.QUEUE_FLUSH, null, "a1");
+                  tts.speak(texto, TextToSpeech.QUEUE_ADD, null, "a2");
+              }
+
+              @Override
+              protected void onDestroy() {
+                  h.removeCallbacksAndMessages(null);
+                  try { if (tts != null) { tts.stop(); tts.shutdown(); } } catch (Exception e) { }
+                  try { if (at != null) { at.stop(); at.release(); } } catch (Exception e) { }
+                  super.onDestroy();
+              }
+          }
+          EOF_FILE
+          mkdir -p "$P/$(dirname app/src/main/java/ar/drmuratorisalud/llamador/LlamadorService.java)"
+          cat > "$P/app/src/main/java/ar/drmuratorisalud/llamador/LlamadorService.java" <<'EOF_FILE'
+          package ar.drmuratorisalud.llamador;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.os.Build;
+          import android.os.IBinder;
+          import android.os.PowerManager;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.net.URLEncoder;
+          import java.text.SimpleDateFormat;
+          import java.util.Locale;
+          import java.util.TimeZone;
+
+          public class LlamadorService extends Service {
+              static volatile boolean corriendo = false;
+              static volatile String estado = "sin consultar";
+              private Thread hilo;
+              private volatile boolean activo = false;
+              private String ultimo = "";
+              private boolean primera = true;
+
+              @Override public IBinder onBind(Intent i) { return null; }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  Notification n;
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                      nm.createNotificationChannel(new NotificationChannel("llamador", "Llamador de sala", NotificationManager.IMPORTANCE_LOW));
+                      n = new Notification.Builder(this, "llamador").setContentTitle("Llamador de sala activo")
+                              .setContentText("Esperando llamados").setSmallIcon(android.R.drawable.ic_dialog_info).build();
+                  } else {
+                      n = new Notification.Builder(this).setContentTitle("Llamador de sala activo")
+                              .setContentText("Esperando llamados").setSmallIcon(android.R.drawable.ic_dialog_info).build();
+                  }
+                  startForeground(1, n);
+                  if (hilo == null || !hilo.isAlive()) {
+                      activo = true; corriendo = true;
+                      hilo = new Thread(new Runnable() { public void run() { bucle(); } });
+                      hilo.start();
+                  }
+                  return START_STICKY;
+              }
+
+              @Override
+              public void onDestroy() {
+                  activo = false; corriendo = false;
+                  super.onDestroy();
+              }
+
+              private void bucle() {
+                  while (activo) {
+                      try { sondear(); } catch (Exception e) { estado = "sin conexión"; }
+                      try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
+                  }
+              }
+
+              private static long ts(String s) {
+                  try {
+                      SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+                      f.setTimeZone(TimeZone.getTimeZone("UTC"));
+                      return f.parse(s.substring(0, 19)).getTime();
+                  } catch (Exception e) { return 0; }
+              }
+
+              private void sondear() throws Exception {
+                  String u = Cfg.API + "?action=lla_tv&lugar=" + URLEncoder.encode(Cfg.lugar(this), "UTF-8")
+                          + "&clave=" + URLEncoder.encode(Cfg.clave(this), "UTF-8") + "&_=" + System.currentTimeMillis();
+                  HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+                  c.setConnectTimeout(8000); c.setReadTimeout(12000); c.setInstanceFollowRedirects(true);
+                  InputStream in = c.getInputStream();
+                  ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                  byte[] b = new byte[4096]; int r;
+                  while ((r = in.read(b)) > 0) bo.write(b, 0, r);
+                  in.close(); c.disconnect();
+                  JSONObject j = new JSONObject(bo.toString("UTF-8"));
+                  if (!j.optBoolean("success")) { estado = "servidor: " + j.optString("error", "sin respuesta"); return; }
+                  estado = "en línea";
+                  JSONArray h = j.optJSONArray("hist");
+                  if (h == null || h.length() == 0) { primera = false; return; }
+                  JSONObject e = h.getJSONObject(0);
+                  String clave = e.optString("id") + "|" + e.optString("t");
+                  if (clave.equals(ultimo)) return;
+                  boolean nuevo;
+                  if (primera) nuevo = (System.currentTimeMillis() - ts(e.optString("t"))) < 30000; // al arrancar, solo si es muy reciente
+                  else nuevo = true;
+                  ultimo = clave; primera = false;
+                  if (nuevo) lanzar(e, h, j.optString("proximo", ""));
+              }
+
+              @SuppressWarnings("deprecation")
+              private void lanzar(JSONObject e, JSONArray h, String prox) {
+                  try {
+                      PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                      PowerManager.WakeLock wl = pm.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "llamador:llamado");
+                      wl.acquire(15000);
+                  } catch (Exception x) { }
+                  Intent i = new Intent(this, LlamadoActivity.class);
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                  i.putExtra("nombre", e.optString("nombre"));
+                  i.putExtra("consultorio", e.optString("consultorio"));
+                  i.putExtra("proximo", e.optString("proximo", prox));
+                  i.putExtra("hist", h.toString());
+                  startActivity(i);
+              }
+          }
+          EOF_FILE
+          mkdir -p "$P/$(dirname app/src/main/java/ar/drmuratorisalud/llamador/MainActivity.java)"
+          cat > "$P/app/src/main/java/ar/drmuratorisalud/llamador/MainActivity.java" <<'EOF_FILE'
+          package ar.drmuratorisalud.llamador;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.provider.Settings;
+          import android.text.InputType;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+              private EditText campo;
+              private TextView estado;
+              private final Handler h = new Handler(Looper.getMainLooper());
+              private final Runnable refresco = new Runnable() { public void run() { pintar(); h.postDelayed(this, 2000); } };
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  ScrollView sv = new ScrollView(this);
+                  LinearLayout ll = new LinearLayout(this);
+                  ll.setOrientation(LinearLayout.VERTICAL);
+                  int p = (int) (24 * getResources().getDisplayMetrics().density);
+                  ll.setPadding(p, p, p, p);
+                  sv.addView(ll);
+
+                  TextView t = new TextView(this);
+                  t.setText("Llamador de sala");
+                  t.setTextSize(30);
+                  ll.addView(t);
+                  TextView i = new TextView(this);
+                  i.setText("1) Pegá el enlace de la pantalla (o solo la clave) y tocá Guardar y arrancar.\n"
+                          + "2) Dá el permiso \"aparecer sobre otras apps\" (necesario para interrumpir lo que se esté viendo).\n"
+                          + "3) Probá el llamado. Después la app queda corriendo sola, también al prender la TV.");
+                  i.setTextSize(18);
+                  ll.addView(i);
+
+                  campo = new EditText(this);
+                  campo.setHint("Enlace o clave");
+                  campo.setSingleLine(true);
+                  campo.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+                  ll.addView(campo);
+
+                  ll.addView(boton("Guardar y arrancar", new View.OnClickListener() { public void onClick(View v) { guardar(); } }));
+                  ll.addView(boton("Permiso: aparecer sobre otras apps", new View.OnClickListener() { public void onClick(View v) { permiso(); } }));
+                  ll.addView(boton("Probar llamado", new View.OnClickListener() { public void onClick(View v) { probar(); } }));
+                  ll.addView(boton("Detener", new View.OnClickListener() { public void onClick(View v) { stopService(new Intent(MainActivity.this, LlamadorService.class)); pintar(); } }));
+
+                  estado = new TextView(this);
+                  estado.setTextSize(18);
+                  ll.addView(estado);
+                  setContentView(sv);
+
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      try { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1); } catch (Exception e) { }
+                  }
+                  if (Cfg.clave(this).length() > 0) arrancar();
+              }
+
+              private Button boton(String s, View.OnClickListener l) {
+                  Button b = new Button(this);
+                  b.setText(s);
+                  b.setOnClickListener(l);
+                  return b;
+              }
+
+              private void arrancar() {
+                  Intent s = new Intent(this, LlamadorService.class);
+                  try { if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s); } catch (Exception e) { toast("No pude iniciar el servicio"); }
+              }
+
+              private void guardar() {
+                  if (Cfg.guardarDesdeTexto(this, campo.getText().toString())) {
+                      campo.setText("");
+                      arrancar();
+                      toast("Guardado. Llamador en marcha.");
+                  } else {
+                      toast("No reconozco el enlace o la clave");
+                  }
+                  pintar();
+              }
+
+              private void permiso() {
+                  try {
+                      startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+                  } catch (Exception e) {
+                      try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
+                      catch (Exception e2) { toast("Este aparato no tiene esa pantalla de permisos"); }
+                  }
+              }
+
+              private void probar() {
+                  Intent i = new Intent(this, LlamadoActivity.class);
+                  i.putExtra("nombre", "Prueba C.");
+                  i.putExtra("consultorio", "Consultorio 1");
+                  i.putExtra("proximo", "Luis M.");
+                  i.putExtra("hist", "[]");
+                  startActivity(i);
+              }
+
+              private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+              private void pintar() {
+                  boolean sobre = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
+                  estado.setText("\nLugar: " + Cfg.lugar(this)
+                          + "\nClave: " + (Cfg.clave(this).length() > 0 ? "guardada" : "falta")
+                          + "\nServicio: " + (LlamadorService.corriendo ? "activo" : "detenido")
+                          + "\nServidor: " + LlamadorService.estado
+                          + "\nPermiso sobre otras apps: " + (sobre ? "SÍ" : "NO (sin esto puede no interrumpir otras apps)"));
+              }
+
+              @Override protected void onResume() { super.onResume(); h.post(refresco); }
+              @Override protected void onPause() { super.onPause(); h.removeCallbacks(refresco); }
+          }
+          EOF_FILE
+          mkdir -p "$P/$(dirname app/src/main/res/drawable/icono.xml)"
+          cat > "$P/app/src/main/res/drawable/icono.xml" <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#123A5E" />
+              <stroke android:width="6dp" android:color="#C8963E" />
+          </shape>
+          EOF_FILE
+          mkdir -p "$P/$(dirname build.gradle)"
+          cat > "$P/build.gradle" <<'EOF_FILE'
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+          }
+          EOF_FILE
+          mkdir -p "$P/$(dirname gradle.properties)"
+          cat > "$P/gradle.properties" <<'EOF_FILE'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          android.nonTransitiveRClass=true
+          EOF_FILE
+          mkdir -p "$P/$(dirname settings.gradle)"
+          cat > "$P/settings.gradle" <<'EOF_FILE'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "LlamadorTV"
+          include ':app'
+          EOF_FILE
+      - name: Compilar
+        run: |
+          cd "$RUNNER_TEMP/proy"
+          gradle assembleDebug --no-daemon --stacktrace
+      - name: Publicar el instalador
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp "$RUNNER_TEMP/proy/app/build/outputs/apk/debug/app-debug.apk" "$RUNNER_TEMP/llamador.apk"
+          gh release delete apk --cleanup-tag -y || true
+          gh release create apk "$RUNNER_TEMP/llamador.apk" --title "Llamador de sala (APK)" --notes "Instalador de la app Llamador de sala para la TV (Android)." --target main
